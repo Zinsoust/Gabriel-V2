@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from core import llm_client as _llm
 from core.ai_json import parse_ai_json
 from core.security import wrap_untrusted_content, PROMPT_INJECTION_GUARD
-from core.provider_cost_guard import submit_with_financial_context
+from core.provider_cost_guard import FinancialGuardError, submit_with_financial_context
 from tools import registry as tool_registry
 
 _logger = logging.getLogger(__name__)
@@ -981,7 +981,8 @@ MAIN_A_TOKENS = 7000
 
 
 def _analyze_main(filtered, brain_context, video_context, kpis, distribution,
-                  layer1_agg=None, nlp_data=None, dashboard=None, rag_context=""):
+                  layer1_agg=None, nlp_data=None, dashboard=None, rag_context="",
+                  lecture_complete=""):
 
     lines = [f"[r:{s:+.2f}|likes:{c.get('likes',0)}] {_sanitize(c['text'])}" for c, s in filtered]
     # Enveloppe les données utilisateur comme NON FIABLES (défense anti-injection)
@@ -1066,6 +1067,7 @@ KPIs : {kpi_summary}
 Distribution : {distrib_summary}
 Moyenne scores : {distribution['mean']} | Ecart-type : {distribution['std_dev']}
 {l1_section}{nlp_section}{dashboard_section}
+{lecture_complete}
 {len(filtered)} commentaires selectionnes (r = score, tri par valeur signal) :
 {comments_text}
 """
@@ -3002,6 +3004,21 @@ def analyze_comments(comments, brain_context="", video_context="", title="",
     filtered, layer1_agg = _select_high_value(comments, layer1)
     nb_filtered = len(filtered)
 
+    # ── COUCHE 2 bis : lecture complète du reste par le palier rapide (non bloquante)
+    lecture_complete, nb_lus_synthese = "", 0
+    try:
+        from core.lecture_complete import lire_le_reste
+        _t_lecture = time.perf_counter()
+        lecture_complete, nb_lus_synthese = lire_le_reste(
+            comments, layer1, filtered, _target, call_llm, _parse_json)
+        if nb_lus_synthese:
+            print(f"[GABRIEL] Lecture complète OK — {nb_lus_synthese} commentaires de plus "
+                  f"en {time.perf_counter() - _t_lecture:.1f}s")
+    except FinancialGuardError:
+        raise
+    except Exception as e:
+        print(f"[GABRIEL] Lecture complète ERREUR (non bloquant) : {e}")
+
     # ── LIVRABLES STATISTIQUES PURS (Python + NLP — zéro IA)
     stat_deliverables = {}
     if _NLP_AVAILABLE and nlp_data:
@@ -3038,6 +3055,9 @@ def analyze_comments(comments, brain_context="", video_context="", title="",
         # mesurés par le code ; « lus par l'IA » = ceux envoyés à la lecture détaillée.
         'commentaires_analyses': dashboard.get('qualified_comments', nb_total),
         'commentaires_lus_par_ia': nb_filtered,
+        # Lecture complète : commentaires lus en plus, par paquets, hors sélection détaillée.
+        'commentaires_lus_en_synthese': nb_lus_synthese,
+        'commentaires_lus_par_ia_total': nb_filtered + nb_lus_synthese,
         'taux_filtrage':         round(nb_filtered / max(nb_total, 1) * 100, 1),
         'nlp_active':            _NLP_AVAILABLE and nlp_data is not None,
         'noise_ratio':           dashboard.get('noise_ratio', 0),
@@ -3120,7 +3140,8 @@ def analyze_comments(comments, brain_context="", video_context="", title="",
         main_data = _analyze_main(
             filtered, brain_context, video_context,
             kpis, distribution, layer1_agg,
-            nlp_data=nlp_data, dashboard=dashboard, rag_context=rag_context
+            nlp_data=nlp_data, dashboard=dashboard, rag_context=rag_context,
+            lecture_complete=lecture_complete,
         )
         print(f"[GABRIEL] 3A OK — clés : {list(main_data.keys())}")
     except Exception as e:

@@ -5,7 +5,7 @@ import { fetchV2, isLoginResponse, readApiPayload } from '../api-client.js';
 import { PsychoScene } from '../psy-v2/PsychoScene';
 import MobileResult from './MobileResult.jsx';
 import { ListenButton } from './ListenButton.jsx';
-import { PsychoResultDesk } from './PsychoResultDesk.jsx';
+import { PsychoResultDesk, texteLectureIA } from './PsychoResultDesk.jsx';
 
 /* ── PsychologueView ────────────────────────────────────────────────────
    Réimplémentation native (React) de l'agent Le Psychologue, jusqu'ici
@@ -1316,7 +1316,7 @@ export function PsychoResultFull({ data, onReset, onGoToStratege, onGoToCreateur
     data.source_label,
     meta.total_commentaires != null ? `${meta.total_commentaires} commentaires collectés` : '',
     meta.commentaires_analyses != null ? `${meta.commentaires_analyses} analysés` : '',
-    meta.commentaires_lus_par_ia != null ? `${meta.commentaires_lus_par_ia} lus en détail par l'IA` : '',
+    meta.commentaires_lus_par_ia != null ? texteLectureIA(meta) : '',
     fib.label_confiance ? `fiabilité : ${String(fib.label_confiance).toLowerCase()}` : '',
   ].filter(Boolean).join(' · ');
 

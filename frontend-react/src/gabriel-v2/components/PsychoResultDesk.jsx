@@ -14,6 +14,14 @@ import { portraitsDesPersonas, pickPortrait } from '../psy-v2/portraits.js';
 import '../psy-v2/psy-desk.css';
 import '../psy-v2/psy-cinematic.css';
 
+// Lecture complète (19/12/2026) : l'IA lit tout le corpus, une partie en détail et le reste par paquets.
+export function texteLectureIA(meta = {}) {
+  const detail = meta.commentaires_lus_par_ia;
+  const total = meta.commentaires_lus_par_ia_total;
+  if (total != null && detail != null && total > detail) return `${total} lus par l'IA, dont ${detail} en détail`;
+  return `${detail} lus en détail par l'IA`;
+}
+
 /* Icônes de la maquette (lucide), en SVG direct : Gabriel n'embarque pas lucide. */
 const PATHS = {
   fileSearch: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /><circle cx="11.5" cy="14.5" r="2.5" /><path d="M13.3 16.3 15 18" /></>,
@@ -437,7 +445,7 @@ export function PsychoResultDesk({ data, onReset, onGoToStratege, onGoToCreateur
     data.source_label,
     meta.total_commentaires != null ? `${meta.total_commentaires} commentaires collectés` : '',
     meta.commentaires_analyses != null ? `${meta.commentaires_analyses} analysés` : '',
-    meta.commentaires_lus_par_ia != null ? `${meta.commentaires_lus_par_ia} lus en détail par l'IA` : '',
+    meta.commentaires_lus_par_ia != null ? texteLectureIA(meta) : '',
     fib.label_confiance ? `fiabilité : ${String(fib.label_confiance).toLowerCase()}` : '',
   ].filter(Boolean).join(' · ');
   const vid = youtubeId(data.video_url || data.url || data.source_url || meta.url || meta.video_url);
@@ -631,7 +639,7 @@ export function PsychoResultDesk({ data, onReset, onGoToStratege, onGoToCreateur
       <TextList values={[
         meta.total_commentaires != null && `${meta.total_commentaires} commentaires collectés`,
         meta.commentaires_analyses != null && `${meta.commentaires_analyses} analysés`,
-        meta.commentaires_lus_par_ia != null && `${meta.commentaires_lus_par_ia} lus en détail par l'IA`,
+        meta.commentaires_lus_par_ia != null && texteLectureIA(meta),
         ontoOk && `${onto.classified_comments} classés en sujets et douleurs, ${onto.assigned_comments} rattachés à au moins un objet`,
         fib.label_confiance && `Fiabilité : ${String(fib.label_confiance).toLowerCase()}`,
         fib.pct_hors_sujet != null && `${fib.pct_hors_sujet} % hors sujet écartés`,
@@ -702,7 +710,7 @@ export function PsychoResultDesk({ data, onReset, onGoToStratege, onGoToCreateur
               </div>
               <div className="psy-hero-metrics">
                 <div><strong>{meta.total_commentaires ?? '—'}</strong><span>commentaires collectés</span></div>
-                <div><strong>{meta.commentaires_lus_par_ia ?? meta.commentaires_analyses ?? '—'}</strong><span>{meta.commentaires_lus_par_ia != null ? 'lus en détail' : 'analysés'}</span></div>
+                <div><strong>{meta.commentaires_lus_par_ia_total ?? meta.commentaires_lus_par_ia ?? meta.commentaires_analyses ?? '—'}</strong><span>{meta.commentaires_lus_par_ia_total != null ? "lus par l'IA" : meta.commentaires_lus_par_ia != null ? 'lus en détail' : 'analysés'}</span></div>
                 {ontoOk
                   ? <div><strong>{onto.assigned_comments}</strong><span>rattachés à un sujet ou une douleur</span></div>
                   : <div><strong>{topComments.length}</strong><span>extraits disponibles</span></div>}
@@ -888,6 +896,7 @@ export function PsychoResultDesk({ data, onReset, onGoToStratege, onGoToCreateur
                 { label: 'Collectés', value: meta.total_commentaires ?? null },
                 { label: 'Analysés', value: meta.commentaires_analyses ?? null },
                 { label: "Lus en détail par l'IA", value: meta.commentaires_lus_par_ia ?? null },
+                { label: "Lus par paquets par l'IA", value: meta.commentaires_lus_en_synthese || null },
                 { label: 'Hors sujet', value: fib.pct_hors_sujet != null ? `${fib.pct_hors_sujet} %` : null, detail: `${fib.commentaires_hors_sujet || 0} écartés` },
               ]} />
                 {ontoOk && <p className="psy-footnote psy-chain">Sujets et douleurs — collectés {onto.collected_comments} · exclus (spam ou vides) {(onto.excluded_comments || 0) + (onto.empty_comments || 0)} · éligibles {onto.eligible_comments} · classés {onto.classified_comments}{onto.not_sent_comments ? ` (${onto.not_sent_comments} non lus, au-delà du plafond)` : ''} · rattachés à au moins un objet {onto.assigned_comments}</p>}</Section>
