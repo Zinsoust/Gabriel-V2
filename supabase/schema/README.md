@@ -15,7 +15,7 @@ avec toutes ses données (comptes, analyses, crédits). C'est préférable à un
 
 1. Supabase → **New project** (région proche de vos utilisateurs, notez le mot de passe de la base).
 2. **SQL Editor** → New query → coller le contenu de `00_ALL_IN_ONE.sql` → **Run**.
-   (Ou exécuter `01` à `07` dans cet ordre.) Rejouable sans risque.
+   (Ou exécuter `01` à `08` dans cet ordre.) Rejouable sans risque. Sur une base déjà en place, exécuter seulement `08_stripe_billing.sql`.
 3. Coller `99_verify.sql` → Run : toutes les lignes doivent afficher `ok`, et la dernière requête doit rendre **0 ligne**.
 4. **Project Settings → API** : copier l'adresse du projet (*Project URL*) et la clé **secrète** (*secret* / *service_role*).
    Jamais la clé « anon / publishable ».
@@ -37,6 +37,7 @@ avec toutes ses données (comptes, analyses, crédits). C'est préférable à un
 | Interface | `gabriel_ux_settings` |
 | Registre de crédits (V3) | `gabriel_credit_accounts`, `_grants`, `_legacy_snapshots`, `_reservations`, `_allocations`, `_provider_usage`, `_ledger` (journal inaltérable) |
 | Budgets fournisseurs IA (V3) | `gabriel_provider_budget_policies`, `_policy_events`, `_periods`, `_attempts` |
+| Facturation Stripe | `gabriel_stripe_events` (événements déjà traités), `gabriel_subscriptions` (client et abonnement de chaque compte) |
 
 **33 tables, 20 fonctions, déclencheurs `updated_at`, 3 liaisons en cascade + celles du registre de crédits.**
 

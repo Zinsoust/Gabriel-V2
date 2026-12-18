@@ -281,6 +281,10 @@ class SupabaseFinancialBackend:
     def mark_uncertain(self, **params: Any) -> dict[str, Any]:
         return self._rpc("gabriel_credit_mark_uncertain", params)
 
+    def grant(self, **params: Any) -> dict[str, Any]:
+        """Crédits accordés par une facture payée (idempotent par p_source_key)."""
+        return self._rpc("gabriel_credit_grant", params)
+
 
 class DisabledFinancialOperation:
     enabled = False

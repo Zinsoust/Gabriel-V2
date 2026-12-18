@@ -130,7 +130,7 @@ def save_ux_draft(page_key, settings, updated_by):
     current = get_ux_settings(page_key) or {'page_key': page_key}
     row = {**current, 'page_key': page_key, 'draft': settings,
            'updated_by': updated_by,
-           'updated_at': datetime.datetime.utcnow().isoformat()}
+           'updated_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
     if _supabase:
         try:
             _supabase.table(_T_UX_SETTINGS).upsert(row, on_conflict='page_key').execute()
@@ -158,8 +158,8 @@ def publish_ux_settings(page_key, settings, updated_by):
             'page_key': page_key, 'draft': settings, 'published': settings,
             'history': history[-20:], 'version': version,
             'updated_by': updated_by,
-            'updated_at': datetime.datetime.utcnow().isoformat(),
-            'published_at': datetime.datetime.utcnow().isoformat(),
+            'updated_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            'published_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
         if _supabase:
             try:
@@ -231,7 +231,7 @@ def save_orchestrator_session(user_id, conversation_id, folder_id, title,
                               messages, mental_model=None):
     if not (_supabase and user_id and conversation_id):
         return False
-    now = datetime.datetime.utcnow().isoformat()
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     row = {
         'id': conversation_id,
         'user_id': user_id,
@@ -323,7 +323,7 @@ def save_analysis(entry, user_id=None, folder_id=None):
                 'input_data':      {k: entry.get(k) for k in ('source', 'contenu') if entry.get(k)},
                 'result_data':     entry.get('full_result') or {},
                 'has_strategy':    False,
-                'created_at':      datetime.datetime.utcnow().isoformat(),
+                'created_at':      datetime.datetime.now(datetime.timezone.utc).isoformat(),
             }
             if folder_id:
                 row['folder_id'] = folder_id
@@ -457,7 +457,7 @@ def create_cross_analysis(cross_analysis_id, user_id, sources, *, folder_id=None
     """
     if not (cross_analysis_id and user_id and isinstance(sources, list)):
         return False
-    now = datetime.datetime.utcnow().isoformat()
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     snapshots = [_source_snapshot(source) for source in sources]
     initial_result = {
         'options': dict(options or {}),
@@ -545,7 +545,7 @@ def update_cross_analysis(cross_analysis_id, user_id, **fields):
     payload = {key: value for key, value in fields.items() if key in allowed}
     if not payload:
         return False
-    payload['updated_at'] = datetime.datetime.utcnow().isoformat()
+    payload['updated_at'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     if _supabase:
         # Ce write porte le résultat final d'une Cross Analyse (LLM déjà
         # payé, calcul déjà fait) : un blip réseau transitoire ([Errno 35]
@@ -853,7 +853,7 @@ def update_job(job_id, user_id=None, status=None, progress=None, step=None,
     """Met à jour un job. Chaque champ est optionnel. updated_at sert de heartbeat."""
     if not (_supabase and job_id):
         return False
-    fields = {'updated_at': datetime.datetime.utcnow().isoformat()}
+    fields = {'updated_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
     if status is not None:
         fields['status'] = status
     if progress is not None:
@@ -865,7 +865,7 @@ def update_job(job_id, user_id=None, status=None, progress=None, step=None,
     if result_data is not None:
         fields['result_data'] = result_data
     if completed:
-        fields['completed_at'] = datetime.datetime.utcnow().isoformat()
+        fields['completed_at'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     try:
         q = _supabase.table(_T_JOBS).update(fields).eq('job_id', job_id)
         if user_id:
@@ -1019,7 +1019,7 @@ def save_strategy(strategy_data, user_id=None, analysis_id=None, business_contex
     Retourne le strategy_id.
     """
     strategy_id = str(uuid.uuid4())[:16]
-    created_at  = datetime.datetime.utcnow().isoformat()
+    created_at  = datetime.datetime.now(datetime.timezone.utc).isoformat()
     title       = _strategy_title(strategy_data)
 
     saved_to_supabase = False
@@ -1181,7 +1181,7 @@ def save_feedback(feedback_data, user_id=None, analysis_id=None, strategy_id=Non
     score_map  = {'oui': 5, 'partiellement': 3, 'non': 1, 'positif': 5, 'negatif': 1}
     score      = score_map.get((usefulness or '').lower(), None)
     was_useful = (usefulness or '').lower() in ('oui', 'positif', 'yes')
-    created_at = datetime.datetime.utcnow().isoformat()
+    created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     ok = False
 
     if _supabase and user_id:
@@ -1563,6 +1563,147 @@ def deduct_credits(user_id, cost, reason=''):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# FACTURATION STRIPE — événements traités, abonnements, quota mensuel
+# ─────────────────────────────────────────────────────────────────────────────
+# Toute erreur de stockage lève BillingStoreUnavailable : le webhook répond
+# alors 500 et Stripe renvoie l'événement plus tard, au lieu de perdre un
+# paiement ou de le compter deux fois.
+
+_T_STRIPE_EVENTS = 'gabriel_stripe_events'
+_T_SUBSCRIPTIONS = 'gabriel_subscriptions'
+
+
+class BillingStoreUnavailable(RuntimeError):
+    """Le stockage de facturation n'a pas pu être lu ou écrit."""
+
+
+def _billing_json_path(name):
+    return os.path.join(_DATA_DIR, name)
+
+
+def _billing_json_load(name):
+    path = _billing_json_path(name)
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise BillingStoreUnavailable(f'{name} illisible') from e
+    return data if isinstance(data, dict) else {}
+
+
+def _billing_json_save(name, data):
+    path = _billing_json_path(name)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix='.tmp')
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError as e:
+        raise BillingStoreUnavailable(f'{name} non enregistré') from e
+
+
+def stripe_event_processed(event_id):
+    """True si cet événement Stripe a déjà été traité jusqu'au bout."""
+    if not event_id:
+        return False
+    if _supabase:
+        try:
+            res = _supabase.table(_T_STRIPE_EVENTS).select('event_id').eq('event_id', event_id).limit(1).execute()
+        except Exception as e:
+            raise BillingStoreUnavailable('lecture des événements Stripe impossible') from e
+        return bool(res.data)
+    return event_id in _billing_json_load('stripe_events.json')
+
+
+def record_stripe_event(event_id, event_type):
+    """Mémorise un événement traité. Un doublon concurrent n'est pas une erreur."""
+    if not event_id:
+        return
+    row = {'event_id': event_id, 'event_type': event_type or ''}
+    if _supabase:
+        try:
+            _supabase.table(_T_STRIPE_EVENTS).upsert(row, on_conflict='event_id', ignore_duplicates=True).execute()
+        except Exception as e:
+            raise BillingStoreUnavailable('enregistrement de l\'événement Stripe impossible') from e
+        return
+    events = _billing_json_load('stripe_events.json')
+    events.setdefault(event_id, {'event_type': event_type or '', 'processed_at': datetime.datetime.now(datetime.timezone.utc).isoformat()})
+    _billing_json_save('stripe_events.json', events)
+
+
+def get_subscription(user_id):
+    """Abonnement Stripe connu pour cet utilisateur, ou None."""
+    if not user_id:
+        return None
+    if _supabase:
+        try:
+            res = _supabase.table(_T_SUBSCRIPTIONS).select('*').eq('user_id', user_id).limit(1).execute()
+        except Exception as e:
+            raise BillingStoreUnavailable('lecture de l\'abonnement impossible') from e
+        rows = res.data or []
+        return rows[0] if rows else None
+    return _billing_json_load('subscriptions.json').get(user_id)
+
+
+def save_subscription(user_id, **fields):
+    """Met à jour les champs fournis (ids Stripe, plan, statut) sans effacer les autres."""
+    if not user_id:
+        return
+    clean = {k: v for k, v in fields.items() if v is not None}
+    if not clean:
+        return
+    if _supabase:
+        row = dict(clean, user_id=user_id, updated_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
+        try:
+            _supabase.table(_T_SUBSCRIPTIONS).upsert(row, on_conflict='user_id').execute()
+        except Exception as e:
+            raise BillingStoreUnavailable('enregistrement de l\'abonnement impossible') from e
+        return
+    subs = _billing_json_load('subscriptions.json')
+    current = subs.get(user_id) or {'user_id': user_id}
+    current.update(clean)
+    subs[user_id] = current
+    _billing_json_save('subscriptions.json', subs)
+
+
+def set_monthly_credits(user_id, credits, reason=''):
+    """Solde historique (ledger désactivé) : remet le solde au quota du mois.
+
+    Le quota mensuel ne se cumule pas. Le webhook n'appelle cette fonction
+    qu'une fois par facture payée (événement dédoublonné).
+    """
+    if not user_id or credits is None or int(credits) < 0:
+        raise BillingStoreUnavailable('quota mensuel invalide')
+    credits = int(credits)
+    if _supabase:
+        try:
+            res = _supabase.table(_T_USERS).update({'credits': credits}).eq('user_id', user_id).execute()
+        except Exception as e:
+            raise BillingStoreUnavailable('recharge des crédits impossible') from e
+        if not (res.data or []):
+            raise BillingStoreUnavailable('compte introuvable pour la recharge')
+    else:
+        users_file = os.path.join(_DATA_DIR, 'users.json')
+        try:
+            with open(users_file, 'r', encoding='utf-8') as f:
+                users = json.load(f)
+            key = next((k for k, row in users.items()
+                        if isinstance(row, dict) and str(row.get('user_id')) == str(user_id)), None)
+            if key is None:
+                raise BillingStoreUnavailable('compte introuvable pour la recharge')
+            users[key]['credits'] = credits
+            with open(users_file, 'w', encoding='utf-8') as f:
+                json.dump(users, f, ensure_ascii=False, indent=2)
+        except (OSError, ValueError, TypeError) as e:
+            raise BillingStoreUnavailable('recharge locale impossible') from e
+    print(f'[CREDITS] user={user_id} recharge mensuelle -> {credits} ({reason})')
+    return credits
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # EXPORTS
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -1587,7 +1728,7 @@ def save_export(user_id, export_type='pdf', full_text='', extra=None,
         'export_type': export_type,
         'pdf_path':    pdf_path or '',
         'full_text':   full_text[:10000] if full_text else '',
-        'created_at':  datetime.datetime.utcnow().isoformat(),
+        'created_at':  datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
     if extra and isinstance(extra, dict):
         row['metadata'] = extra
@@ -1838,7 +1979,7 @@ def create_folder(folder_id, user_id, title, objective='', folder_type='audience
     """Crée un dossier stratégique. Retourne le dict créé ou None."""
     if not (user_id and title and title.strip()):
         return None
-    now = datetime.datetime.utcnow().isoformat()
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     row = {
         'folder_id':   folder_id,
         'user_id':     user_id,
@@ -1928,7 +2069,7 @@ def update_folder(folder_id, user_id, **fields):
     payload = {k: v for k, v in fields.items() if k in allowed}
     if not payload:
         return False
-    payload['updated_at'] = datetime.datetime.utcnow().isoformat()
+    payload['updated_at'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     if _supabase:
         try:
             _supabase.table(_T_FOLDERS)\
@@ -2024,7 +2165,7 @@ def update_context_session(session_id, user_id, **fields):
     payload = {k: v for k, v in fields.items() if k in allowed}
     if not payload:
         return False
-    payload['updated_at'] = datetime.datetime.utcnow().isoformat()
+    payload['updated_at'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     try:
         _supabase.table(_T_CTX_SESSIONS)\
             .update(payload)\
@@ -2162,7 +2303,7 @@ def upsert_context_field(user_id, field_key, value, status='extracted',
     if not (_supabase and user_id and field_key):
         return False
     try:
-        now = datetime.datetime.utcnow().isoformat()
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         row = {
             'user_id':           user_id,
             'field_key':         field_key,

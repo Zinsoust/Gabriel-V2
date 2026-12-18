@@ -52,6 +52,7 @@ from core.provider_cost_guard import (
     settle_provider_success,
 )
 from core.credit_ledger import credit_ledger_enabled
+from core import billing as _billing
 from core.analytics import analytics_config, csp_avec_analytics
 from core.memory import GabrielMemory
 from core.business_context import (
@@ -5135,24 +5136,42 @@ def stripe_checkout():
         return jsonify({'error': 'Paiement non encore configuré pour ce plan. Contactez gabrielaigithub@gmail.com.'}), 503
 
     uid = (current_user() or {}).get('user_id', '')
+    # Un deuxième abonnement en parallèle ferait payer deux fois le client.
+    try:
+        subscription = _db.get_subscription(uid) or {}
+    except _db.BillingStoreUnavailable as e:
+        safe_log_event('stripe_checkout_store_unavailable', user_id=uid, error=e)
+        return jsonify({'error': 'Le paiement est momentanément indisponible. Réessayez dans quelques instants.'}), 503
+    if subscription.get('status') in ('active', 'trialing', 'past_due') and subscription.get('stripe_subscription_id'):
+        return jsonify({
+            'error': 'Vous avez déjà un abonnement en cours. Pour changer de formule, contactez gabrielaigithub@gmail.com.',
+            'error_code': 'subscription_already_active',
+        }), 409
     try:
         import stripe as _stripe
         _stripe.api_key = _STRIPE_SECRET
         email = (current_user() or {}).get('email', '')
-        session_obj = _stripe.checkout.Session.create(
+        customer_id = subscription.get('stripe_customer_id')
+        params = dict(
             mode                = 'subscription',
             payment_method_types= ['card'],
             line_items          = [{'price': price_id, 'quantity': 1}],
             success_url         = f"{_APP_URL}/stripe/success?session_id={{CHECKOUT_SESSION_ID}}",
             cancel_url          = f"{_APP_URL}/upgrade",
-            customer_email      = email or None,
             metadata            = {'user_id': uid, 'plan_slug': plan},
             client_reference_id = uid,
             # Les métadonnées de la SESSION de paiement ne sont pas copiées sur l'abonnement : sans ceci, le webhook
             # (événements customer.subscription.*) ne retrouvait jamais l'utilisateur et le plan n'était jamais
             # mis à jour après un paiement (constaté en relisant le code le 13/11/2026).
             subscription_data   = {'metadata': {'user_id': uid, 'plan_slug': plan}},
+            # Un double clic dans les dix minutes renvoie la même session au lieu d'en créer une seconde.
+            idempotency_key     = f"gabriel-checkout-{uid}-{plan}-{int(time.time() // 600)}",
         )
+        if customer_id:
+            params['customer'] = customer_id  # client Stripe déjà connu : pas de doublon de fiche client
+        else:
+            params['customer_email'] = email or None
+        session_obj = _stripe.checkout.Session.create(**params)
         return jsonify({'url': session_obj.url})
     except ImportError:
         return jsonify({'error': 'Bibliothèque Stripe non installée (pip install stripe).'}), 503
@@ -5170,9 +5189,100 @@ def stripe_success():
     return redirect('/orchestrateur?section=settings')
 
 
+def _plan_from_price(price_id, fallback_slug=''):
+    """Le plan vient du prix réellement payé, avec le slug des métadonnées en repli
+    (offre retirée de la configuration après coup, ex. Early Access)."""
+    return _STRIPE_PLAN_BY_PRICE_ID.get(price_id) or fallback_slug or ''
+
+
+def _grant_monthly_credits(uid, plan, invoice):
+    """Recharge le quota du mois, une fois par facture. Lève en cas d'échec."""
+    quotas = _billing.monthly_credits_by_plan()
+    credits = quotas.get(plan)
+    if not credits:
+        # Sans quota configuré, un client payant resterait bloqué : on refuse
+        # l'événement (500) pour que Stripe le renvoie une fois la config posée.
+        raise _billing.BillingConfigurationError(f'aucun quota mensuel configuré pour le plan {plan!r}')
+    invoice_id = str(invoice.get('id') or '')
+    if not invoice_id:
+        raise _billing.BillingConfigurationError('facture sans identifiant')
+    expires_at = _billing.credits_expiry(invoice)
+    if credit_ledger_enabled():
+        from core.provider_cost_guard import SupabaseFinancialBackend
+        SupabaseFinancialBackend.from_env().grant(
+            p_authenticated_user_id=uid,
+            p_user_id=uid,
+            p_credits=int(credits),
+            p_source_type='subscription',
+            p_source_key=f'stripe_invoice:{invoice_id}',
+            p_expires_at=expires_at.isoformat() if expires_at else None,
+            p_metadata={'plan': plan, 'invoice_id': invoice_id},
+        )
+    else:
+        _db.set_monthly_credits(uid, credits, reason=f'stripe_invoice:{invoice_id}')
+    return credits
+
+
+def _handle_stripe_event(event):
+    """Applique un événement Stripe déjà authentifié. Toute exception = 500."""
+    etype = event.get('type', '')
+    obj   = event.get('data', {}).get('object', {}) or {}
+
+    if etype == 'checkout.session.completed':
+        uid = obj.get('client_reference_id') or (obj.get('metadata') or {}).get('user_id') or ''
+        if uid:
+            _db.save_subscription(uid, stripe_customer_id=obj.get('customer'),
+                                  stripe_subscription_id=obj.get('subscription'))
+
+    elif etype in ('customer.subscription.created', 'customer.subscription.updated'):
+        uid = _billing.subscription_user_id(obj)
+        status = obj.get('status', '')
+        plan = _plan_from_price(_billing.subscription_price_id(obj), (obj.get('metadata') or {}).get('plan_slug', ''))
+        if uid:
+            _db.save_subscription(uid, stripe_customer_id=obj.get('customer'),
+                                  stripe_subscription_id=obj.get('id'), plan=plan or None, status=status or None)
+            if status in _billing.LOST_ACCESS_STATUSES:
+                _db.upgrade_user_plan(uid, 'free')
+            elif status == 'active' and plan and etype == 'customer.subscription.updated':
+                # Changement de formule d'un abonnement déjà payé : le nouveau
+                # quota arrive avec la prochaine facture payée.
+                _db.upgrade_user_plan(uid, plan)
+            # 'trialing' ou 'incomplete' : rien n'est ouvert avant une facture payée.
+
+    elif etype == 'customer.subscription.deleted':
+        uid = _billing.subscription_user_id(obj)
+        if uid:
+            _db.save_subscription(uid, status='canceled')
+            _db.upgrade_user_plan(uid, 'free')
+
+    elif etype == 'invoice.paid':
+        if not _billing.invoice_is_paid_subscription(obj):
+            return  # facture à 0 € (essai) : ni plan ni crédits
+        uid = _billing.invoice_user_id(obj)
+        plan = _plan_from_price(_billing.invoice_price_id(obj), _billing.invoice_plan_slug(obj))
+        if not uid or not plan:
+            raise _billing.BillingConfigurationError('facture payée sans utilisateur ou plan reconnu')
+        credits = _grant_monthly_credits(uid, plan, obj)
+        if not _db.upgrade_user_plan(uid, plan):
+            raise _db.BillingStoreUnavailable('plan non mis à jour')
+        _db.save_subscription(uid, stripe_customer_id=obj.get('customer'),
+                              stripe_subscription_id=_billing.invoice_subscription_id(obj),
+                              plan=plan, status='active')
+        safe_log_event('stripe_monthly_credits_granted', user_id=uid,
+                       metadata={'plan': plan, 'credits': credits})
+
+    elif etype == 'invoice.payment_failed':
+        safe_log_event('stripe_payment_failed', user_id=_billing.invoice_user_id(obj) or None,
+                       metadata={'invoice_id': obj.get('id')})
+
+    elif etype in ('charge.refunded', 'charge.dispute.created'):
+        # Pas de retrait automatique : un humain décide (geste commercial, fraude…).
+        safe_log_event('stripe_refund_review_required', metadata={'type': etype, 'charge_id': obj.get('id')})
+
+
 @app.route('/stripe/webhook', methods=['POST'])
 def stripe_webhook():
-    """Webhook Stripe — met à jour le plan utilisateur."""
+    """Webhook Stripe — plan et quota mensuel, chaque événement traité une seule fois."""
     if not _STRIPE_SECRET or not _STRIPE_WEBHOOK_SECRET:
         return jsonify({'error': 'Webhook Stripe non configuré'}), 503
 
@@ -5198,28 +5308,18 @@ def stripe_webhook():
         safe_log_event('stripe_webhook_error', error=e)
         return jsonify({'error': 'Webhook invalide'}), 400
 
-    etype = event.get('type', '')
-    obj   = event.get('data', {}).get('object', {})
-
-    if etype in ('customer.subscription.created', 'customer.subscription.updated'):
-        status = obj.get('status', '')
-        uid    = obj.get('metadata', {}).get('user_id', '') or (obj.get('client_reference_id') or '')
-        # Le plan vient du prix réellement souscrit (jamais supposé) — retrouve
-        # le slug via _STRIPE_PLAN_BY_PRICE_ID, avec le metadata.plan_slug de
-        # la session de checkout en repli si le prix n'est plus dans la config
-        # actuelle (offre retirée après coup, ex. Early Access en fin de lancement).
-        items = (obj.get('items') or {}).get('data') or []
-        price_id = (items[0].get('price') or {}).get('id') if items else None
-        plan = _STRIPE_PLAN_BY_PRICE_ID.get(price_id) or obj.get('metadata', {}).get('plan_slug', '')
-        if status not in ('active', 'trialing'):
-            plan = 'free'
-        if uid and plan:
-            _db.upgrade_user_plan(uid, plan)
-
-    elif etype == 'customer.subscription.deleted':
-        uid = obj.get('metadata', {}).get('user_id', '') or (obj.get('client_reference_id') or '')
-        if uid:
-            _db.upgrade_user_plan(uid, 'free')
+    event_id = str(event.get('id') or '')
+    try:
+        if event_id and _db.stripe_event_processed(event_id):
+            return jsonify({'received': True, 'duplicate': True})
+        _handle_stripe_event(event)
+        _db.record_stripe_event(event_id, event.get('type', ''))
+    except Exception as e:
+        # 500 : Stripe renverra l'événement. Les écritures sont idempotentes
+        # (recharge par facture, plan, abonnement), donc un renvoi est sans risque.
+        safe_log_event('stripe_webhook_processing_error', error=e,
+                       metadata={'type': event.get('type', ''), 'event_id': event_id})
+        return jsonify({'error': 'Traitement momentanément impossible'}), 500
 
     return jsonify({'received': True})
 
