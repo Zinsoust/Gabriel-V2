@@ -83,7 +83,7 @@ describe('Profil : plan et consommation', () => {
     const user = await afficherPanneau();
     await ouvrirParametres(user);
     await waitFor(() => expect(document.querySelector('.gv2-plan-badge')).not.toBeNull());
-    expect(document.querySelector('.gv2-plan-badge').textContent).toBe('Standard');
+    expect(document.querySelector('.gv2-plan-badge').textContent).toBe('Pro');
     expect(screen.getByText('4 / 20')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
   });
@@ -93,7 +93,7 @@ describe('Profil : plan et consommation', () => {
     await ouvrirParametres(user);
     await waitFor(() => expect(document.querySelector('.gv2-plan-badge')).not.toBeNull());
     expect(screen.getByText('Votre plan actuel')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Passer en Standard' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Passer en Pro' })).toBeNull();
   });
 
   it('ouvre une session Stripe au clic sur une autre offre', async () => {
@@ -107,7 +107,7 @@ describe('Profil : plan et consommation', () => {
       if (url === '/stripe/checkout') return Promise.resolve({ status: 200, ok: true, redirected: false, url, text: () => Promise.resolve(JSON.stringify({ url: 'https://checkout.stripe.com/session-123' })) });
       return Promise.resolve({ status: 200, redirected: false, url, text: () => Promise.resolve('{}') });
     });
-    await user.click(screen.getByRole('button', { name: 'Passer en PME' }));
+    await user.click(screen.getByRole('button', { name: 'Choisir Solo' }));
     await waitFor(() => expect(assignSpy).toHaveBeenCalledWith('https://checkout.stripe.com/session-123'));
     Object.defineProperty(window, 'location', { value: ancienLocation, writable: true, configurable: true });
   });
@@ -120,8 +120,17 @@ describe('Profil : plan et consommation', () => {
       if (url === '/stripe/checkout') return Promise.resolve({ status: 503, ok: false, redirected: false, url, text: () => Promise.resolve(JSON.stringify({ error: 'Paiement non encore configuré.' })) });
       return Promise.resolve({ status: 200, redirected: false, url, text: () => Promise.resolve('{}') });
     });
-    await user.click(screen.getByRole('button', { name: 'Passer en PME' }));
+    await user.click(screen.getByRole('button', { name: 'Choisir Solo' }));
     await waitFor(() => expect(screen.getByText('Paiement non encore configuré.')).toBeInTheDocument());
+  });
+});
+
+describe('Profil : offre Entreprise', () => {
+  it('propose un rendez-vous au lieu d’un paiement direct', async () => {
+    const user = await afficherPanneau();
+    await ouvrirParametres(user);
+    const lien = await screen.findByRole('link', { name: 'Prendre rendez-vous' });
+    expect(lien.getAttribute('href')).toMatch(/^mailto:gabrielaigithub@gmail\.com\?subject=Rendez-vous/);
   });
 });
 

@@ -63,9 +63,9 @@ describe("Compte connecté", () => {
     render(<LiveAnalysisProvider pollMs={10}><App /></LiveAnalysisProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Ouvrir le menu" }));
     fireEvent.click(await screen.findByRole("button", { name: /profil/i }));
-    fireEvent.click(await screen.findByRole("button", { name: "Passer en PME" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Choisir Solo" }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://checkout.stripe.com/c/pay/test"));
-    expect(calls.find((c) => c.url === "/stripe/checkout")?.body).toEqual({ plan: "pme" });
+    expect(calls.find((c) => c.url === "/stripe/checkout")?.body).toEqual({ plan: "early_access" });
   });
 
   it("explique l’échec du paiement sans rediriger", async () => {
@@ -73,9 +73,17 @@ describe("Compte connecté", () => {
     render(<LiveAnalysisProvider pollMs={10}><App /></LiveAnalysisProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Ouvrir le menu" }));
     fireEvent.click(await screen.findByRole("button", { name: /profil/i }));
-    fireEvent.click(await screen.findByRole("button", { name: "Passer en PME" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Choisir Solo" }));
     expect(await screen.findByText("Paiement non encore configuré pour ce plan.")).toBeInTheDocument();
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("propose un rendez-vous pour l’offre Entreprise au lieu d’un paiement", async () => {
+    render(<LiveAnalysisProvider pollMs={10}><App /></LiveAnalysisProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Ouvrir le menu" }));
+    fireEvent.click(await screen.findByRole("button", { name: /profil/i }));
+    const lien = await screen.findByRole("link", { name: "Prendre rendez-vous" });
+    expect(lien.getAttribute("href")).toMatch(/^mailto:gabrielaigithub@gmail\.com\?subject=Rendez-vous/);
   });
 
   it("n’autorise la suppression du compte qu’avec l’email exact", async () => {

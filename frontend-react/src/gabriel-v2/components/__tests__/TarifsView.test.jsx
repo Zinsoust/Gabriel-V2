@@ -31,19 +31,28 @@ describe('Les trois offres', () => {
   it('affiche les trois plans avec leurs fonctionnalités', async () => {
     global.fetch = routeFetch([['/usage', () => ({ json: { plan: 'free', used: 0, limit: 0 } })]]);
     render(<TarifsView />);
-    await waitFor(() => screen.getByText('Early Access'));
-    expect(screen.getByText('Standard')).toBeInTheDocument();
-    expect(screen.getByText('PME')).toBeInTheDocument();
-    expect(screen.getAllByText('Analyses illimitées').length).toBeGreaterThan(0);
-    expect(screen.getByText("Volume d'usage pensé pour une équipe")).toBeInTheDocument();
+    await waitFor(() => screen.getByText('Solo'));
+    expect(screen.getByText('Pro')).toBeInTheDocument();
+    expect(screen.getByText('Entreprise')).toBeInTheDocument();
+    expect(screen.queryByText('Analyses illimitées')).toBeNull();
+    expect(screen.getByText(/4 800 crédits par mois/)).toBeInTheDocument();
+    expect(screen.getByText("Volume de crédits défini avec vous, pour toute l'équipe")).toBeInTheDocument();
+  });
+
+  it("propose un rendez-vous pour l'offre Entreprise au lieu d'un paiement direct", async () => {
+    global.fetch = routeFetch([['/usage', () => ({ json: { plan: 'free' } })]]);
+    render(<TarifsView />);
+    const lien = await screen.findByRole('link', { name: 'Prendre rendez-vous' });
+    expect(lien.getAttribute('href')).toMatch(/^mailto:gabrielaigithub@gmail\.com\?subject=Rendez-vous/);
+    expect(screen.queryByRole('button', { name: /Prendre rendez-vous/ })).toBeNull();
   });
 
   it('marque le plan actif sans lui proposer de bouton de paiement', async () => {
     global.fetch = routeFetch([['/usage', () => ({ json: { plan: 'standard', used: 4, limit: 0 } })]]);
     render(<TarifsView />);
     await waitFor(() => screen.getByText('Votre plan actuel'));
-    expect(screen.queryByRole('button', { name: 'Commencer — 49 €/mois' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Rejoindre en Early Access — 29 €/mois' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Choisir Pro — 89 €/mois' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Choisir Solo — 39 €/mois' })).toBeInTheDocument();
   });
 });
 
@@ -58,8 +67,8 @@ describe('Paiement', () => {
     Object.defineProperty(window, 'location', { value: { ...ancienLocation, assign: assignSpy }, writable: true, configurable: true });
     const user = userEvent.setup();
     render(<TarifsView />);
-    await waitFor(() => screen.getByText('Early Access'));
-    await user.click(screen.getByRole('button', { name: 'Rejoindre en Early Access — 29 €/mois' }));
+    await waitFor(() => screen.getByText('Solo'));
+    await user.click(screen.getByRole('button', { name: 'Choisir Solo — 39 €/mois' }));
     await waitFor(() => expect(assignSpy).toHaveBeenCalledWith('https://checkout.stripe.com/session-abc'));
     const appel = global.fetch.mock.calls.find(([url]) => url === '/stripe/checkout');
     expect(JSON.parse(appel[1].body)).toEqual({ plan: 'early_access' });
@@ -73,8 +82,8 @@ describe('Paiement', () => {
     ]);
     const user = userEvent.setup();
     render(<TarifsView />);
-    await waitFor(() => screen.getByText('Early Access'));
-    await user.click(screen.getByRole('button', { name: 'Rejoindre en Early Access — 29 €/mois' }));
+    await waitFor(() => screen.getByText('Solo'));
+    await user.click(screen.getByRole('button', { name: 'Choisir Solo — 39 €/mois' }));
     await waitFor(() => expect(screen.getByText('Paiement non encore configuré.')).toBeInTheDocument());
   });
 });

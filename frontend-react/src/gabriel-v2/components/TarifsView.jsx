@@ -19,35 +19,37 @@ import { fetchV2, isLoginResponse, readApiPayload } from '../api-client.js';
    clic ouvre une session Stripe réelle, c'est la personne qui clique qui
    déclenche l'ouverture. */
 
-const PLANS = { free: 'Gratuit', early_access: 'Early Access', standard: 'Standard', pme: 'PME' };
+const PLANS = { free: 'Gratuit', early_access: 'Solo', standard: 'Pro', pme: 'Entreprise' };
+const RENDEZ_VOUS = 'mailto:gabrielaigithub@gmail.com?subject=Rendez-vous%20Gabriel%20Entreprise';
 
 const OFFRES = [
   {
-    id: 'early_access', badge: '🚀 Offre de lancement', nom: 'Early Access', prix: '29 €',
-    desc: "Tarif verrouillé tant que l'offre de lancement est ouverte", accent: 'featured',
-    cta: 'Rejoindre en Early Access — 29 €/mois',
+    id: 'early_access', badge: '🚀 Pour démarrer', nom: 'Solo', prix: '39 €',
+    desc: 'Pour un indépendant qui pilote son audience chaque semaine', accent: 'featured',
+    cta: 'Choisir Solo — 39 €/mois',
     fonctionnalites: [
-      'Analyses illimitées', 'Dashboard psychologique complet',
+      '4 800 crédits par mois, soit environ 20 parcours complets (analyse, stratégie, création)', 'Dashboard psychologique complet',
       'Personas détaillés (Jung · Frankl · Munroe)', 'Agent Stratège complet + entretien vocal',
       'Agent Créateur — scripts & posts', 'Mémoire stratégique',
       'Export PDF professionnel', 'Historique illimité',
     ],
   },
   {
-    id: 'standard', nom: 'Standard', prix: '49 €',
-    desc: 'Tarif permanent pour les nouveaux clients', cta: 'Commencer — 49 €/mois',
+    id: 'standard', nom: 'Pro', prix: '89 €',
+    desc: 'Pour un usage intensif ou plusieurs marques', cta: 'Choisir Pro — 89 €/mois',
     fonctionnalites: [
-      'Analyses illimitées', 'Dashboard psychologique complet',
+      '11 000 crédits par mois, soit environ 45 parcours complets (analyse, stratégie, création)', 'Dashboard psychologique complet',
       'Personas détaillés (Jung · Frankl · Munroe)', 'Agent Stratège complet + entretien vocal',
       'Agent Créateur — scripts & posts', 'Mémoire stratégique',
       'Export PDF professionnel', 'Historique illimité',
     ],
   },
   {
-    id: 'pme', badge: '🏢 Équipe & besoins avancés', nom: 'PME', prix: '99 €',
-    desc: 'Pour un usage équipe ou des besoins avancés', accent: 'premium', cta: 'Commencer — 99 €/mois',
+    id: 'pme', badge: '🏢 Équipe & besoins avancés', nom: 'Entreprise', prix: 'Sur devis', suffixe: 'dès 249 €/mois',
+    desc: 'Un rendez-vous pour comprendre vos besoins, puis une offre sur mesure', accent: 'premium',
+    cta: 'Prendre rendez-vous', lien: RENDEZ_VOUS,
     fonctionnalites: [
-      'Tout de Standard', "Volume d'usage pensé pour une équipe",
+      'Tout de Pro', "Volume de crédits défini avec vous, pour toute l'équipe",
       "Audit stratégique personnalisé à l'onboarding", 'Support prioritaire',
     ],
   },
@@ -58,14 +60,16 @@ function PlanCard({ offre, actif, enCours, onChoisir }) {
     {offre.badge && <div className="gv2-tarifs-badge">{offre.badge}</div>}
     <div className="gv2-tarifs-tier">Gabriel</div>
     <div className="gv2-tarifs-name">{offre.nom}</div>
-    <div className="gv2-tarifs-price">{offre.prix}<span>/mois</span></div>
+    <div className="gv2-tarifs-price">{offre.prix}<span>{offre.suffixe || 'TTC /mois'}</span></div>
     <p className="gv2-tarifs-desc">{offre.desc}</p>
     <ul className="gv2-tarifs-features">
       {offre.fonctionnalites.map(f => <li key={f}><span aria-hidden="true">✓</span>{f}</li>)}
     </ul>
     {actif
       ? <div className="gv2-tarifs-current">Votre plan actuel</div>
-      : <button type="button" className="gv2-tarifs-cta" disabled={enCours} onClick={() => onChoisir(offre.id)}>{enCours ? 'Redirection…' : offre.cta}</button>}
+      : offre.lien
+        ? <a className="gv2-tarifs-cta" href={offre.lien}>{offre.cta}</a>
+        : <button type="button" className="gv2-tarifs-cta" disabled={enCours} onClick={() => onChoisir(offre.id)}>{enCours ? 'Redirection…' : offre.cta}</button>}
   </div>;
 }
 
@@ -119,7 +123,7 @@ export function TarifsView() {
     {erreur && <p className="gv2-tarifs-error" role="alert">{erreur}</p>}
 
     <p className="gv2-tarifs-note">
-      Paiement sécurisé par Stripe · Annulable à tout moment · Sans engagement<br />
+      Prix TTC · Crédits rechargés chaque mois, sans report · Paiement sécurisé par Stripe · Annulable à tout moment · Sans engagement<br />
       Vous hésitez encore ? <a href="mailto:gabrielaigithub@gmail.com?subject=Demande%20d'audit%20Gabriel">Demandez une démo gratuite ou un audit personnalisé</a>.
     </p>
   </div>;

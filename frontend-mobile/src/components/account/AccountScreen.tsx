@@ -5,12 +5,14 @@ import { useAnalysisStore } from "@/data/analysis-context";
 import { createCheckout, deleteAccount, fetchProfile, fetchUsage, saveProfile, type BusinessProfile, type Usage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const PLAN_NAMES: Record<string, string> = { free: "Gratuit", early_access: "Early Access", standard: "Standard", pme: "PME" };
-const OFFERS = [
-  { id: "early_access", name: "Early Access", price: "29 €", note: "Offre de lancement", cta: "Rejoindre en Early Access" },
-  { id: "standard", name: "Standard", price: "49 €", note: "", cta: "Passer en Standard" },
-  { id: "pme", name: "PME", price: "99 €", note: "Équipe et besoins avancés", cta: "Passer en PME" },
-] as const;
+const PLAN_NAMES: Record<string, string> = { free: "Gratuit", early_access: "Solo", standard: "Pro", pme: "Entreprise" };
+const RENDEZ_VOUS = "mailto:gabrielaigithub@gmail.com?subject=Rendez-vous%20Gabriel%20Entreprise";
+type Offer = { id: string; name: string; price: string; note: string; cta: string; suffix?: string; href?: string };
+const OFFERS: readonly Offer[] = [
+  { id: "early_access", name: "Solo", price: "39 €", note: "4 800 crédits par mois", cta: "Choisir Solo" },
+  { id: "standard", name: "Pro", price: "89 €", note: "11 000 crédits par mois", cta: "Passer en Pro" },
+  { id: "pme", name: "Entreprise", price: "Sur devis", suffix: " dès 249 €/mois", note: "Volume défini avec vous", cta: "Prendre rendez-vous", href: RENDEZ_VOUS },
+];
 
 type Field = { key: string; label: string; placeholder: string; long?: boolean };
 const REQUIRED: Field[] = [
@@ -155,16 +157,18 @@ export function AccountScreen() {
           <BentoCard key={offer.id} className="p-4">
             <div className="flex items-center justify-between gap-3">
               <div><p className="font-medium">{offer.name}</p>{offer.note && <p className="text-xs text-muted-foreground">{offer.note}</p>}</div>
-              <p className="text-2xl font-light tabular-nums">{offer.price}<span className="text-xs text-muted-foreground"> /mois</span></p>
+              <p className="text-2xl font-light tabular-nums">{offer.price}<span className="text-xs text-muted-foreground">{offer.suffix ?? " TTC /mois"}</span></p>
             </div>
             {offer.id === plan
               ? <p className="mt-3 text-sm text-muted-foreground">Votre offre actuelle</p>
-              : <button type="button" disabled={pending !== ""} onClick={() => void choose(offer.id)} className="mt-3 flex h-11 w-full items-center justify-center rounded-full bg-primary text-sm font-medium text-primary-foreground disabled:opacity-60">{pending === offer.id ? "Redirection…" : offer.cta}</button>}
+              : offer.href
+                ? <a href={offer.href} className="mt-3 flex h-11 w-full items-center justify-center rounded-full bg-primary text-sm font-medium text-primary-foreground">{offer.cta}</a>
+                : <button type="button" disabled={pending !== ""} onClick={() => void choose(offer.id)} className="mt-3 flex h-11 w-full items-center justify-center rounded-full bg-primary text-sm font-medium text-primary-foreground disabled:opacity-60">{pending === offer.id ? "Redirection…" : offer.cta}</button>}
           </BentoCard>
         ))}
       </div>
       {payError && <p role="alert" className="mt-3 text-sm text-muted-foreground">{payError}</p>}
-      <p className="mt-3 px-1 text-xs text-muted-foreground">Paiement sécurisé par Stripe · Annulable à tout moment</p>
+      <p className="mt-3 px-1 text-xs text-muted-foreground">Prix TTC · Crédits rechargés chaque mois · Paiement sécurisé par Stripe · Annulable à tout moment</p>
 
       <h2 id="profil-business" className="mb-3 mt-8 flex items-center gap-2 px-1 text-sm font-medium"><Sparkles size={14} />Votre profil business</h2>
       <BentoCard className="p-5"><ProfileForm /></BentoCard>

@@ -448,28 +448,30 @@ function ProfileForm() {
   </form>;
 }
 
-const PLANS = { free: 'Gratuit', early_access: 'Early Access', standard: 'Standard', pme: 'PME' };
+const PLANS = { free: 'Gratuit', early_access: 'Solo', standard: 'Pro', pme: 'Entreprise' };
 
 /* Les trois offres payantes, reprises telles quelles de l'ancienne page
    /upgrade (mêmes plans, mêmes prix, même contrat Stripe côté serveur —
    _STRIPE_PLANS dans app.py). Le plan actif est marqué plutôt que masqué :
    on garde la vue d'ensemble, comme sur l'ancienne page. */
 const OFFRES = [
-  { id: 'early_access', badge: '🚀 Offre de lancement', nom: 'Early Access', prix: '29 €', accent: 'featured',
-    cta: 'Rejoindre en Early Access' },
-  { id: 'standard', nom: 'Standard', prix: '49 €', cta: 'Passer en Standard' },
-  { id: 'pme', badge: '🏢 Équipe & besoins avancés', nom: 'PME', prix: '99 €', accent: 'premium',
-    cta: 'Passer en PME' },
+  { id: 'early_access', badge: '🚀 Pour démarrer', nom: 'Solo', prix: '39 €', accent: 'featured',
+    cta: 'Choisir Solo' },
+  { id: 'standard', nom: 'Pro', prix: '89 €', cta: 'Passer en Pro' },
+  { id: 'pme', badge: '🏢 Équipe & besoins avancés', nom: 'Entreprise', prix: 'Sur devis', suffixe: 'dès 249 €/mois',
+    accent: 'premium', cta: 'Prendre rendez-vous', lien: 'mailto:gabrielaigithub@gmail.com?subject=Rendez-vous%20Gabriel%20Entreprise' },
 ];
 
 function PlanCard({ offre, actif, enCours, onChoisir }) {
   return <div className={`gv2-plan-card${offre.accent ? ` is-${offre.accent}` : ''}${actif ? ' is-active' : ''}`}>
     {offre.badge && <div className="gv2-plan-card-badge">{offre.badge}</div>}
     <div className="gv2-plan-card-name">{offre.nom}</div>
-    <div className="gv2-plan-card-price">{offre.prix}<span>/mois</span></div>
+    <div className="gv2-plan-card-price">{offre.prix}<span>{offre.suffixe || 'TTC /mois'}</span></div>
     {actif
       ? <div className="gv2-plan-card-current">Votre plan actuel</div>
-      : <button type="button" disabled={enCours} onClick={() => onChoisir(offre.id)}>{enCours ? 'Redirection…' : offre.cta}</button>}
+      : offre.lien
+        ? <a href={offre.lien}>{offre.cta}</a>
+        : <button type="button" disabled={enCours} onClick={() => onChoisir(offre.id)}>{enCours ? 'Redirection…' : offre.cta}</button>}
   </div>;
 }
 
