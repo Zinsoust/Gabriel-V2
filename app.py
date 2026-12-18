@@ -31,6 +31,18 @@ prefer_ipv4()
 
 from core.orchestrator import Gabriel
 from core.llm_client import model_for_tier as _llm_model_for_tier
+from core import llm_client as _llm_client
+
+
+def _claude_is_active():
+    """Vrai quand LLM_PROVIDER=anthropic : tous les appels passent alors par
+    la couche commune (registre de crédits, plafond de coût, réessais)."""
+    return getattr(_llm_client.get_provider(), 'name', '') == 'anthropic'
+
+
+def _chat_tier(env_name, default='fast'):
+    tier = (os.environ.get(env_name) or default).strip().lower()
+    return tier if tier in ('fast', 'deep') else default
 from core.admin_access import is_admin_user, is_admin_user_id
 from core.text_hygiene import clean_analysis
 from core.llm_budget import (
@@ -3848,8 +3860,10 @@ def strategy_chat():
         return jsonify({'error': err}), 400
 
     # Une erreur de saisie doit rester déterministe même si le SDK IA n'est
-    # pas installé. L'import n'intervient qu'une fois le contrat validé.
-    from mistralai import Mistral
+    # pas installé. L'import n'intervient qu'une fois le contrat validé, et
+    # seulement quand Mistral sert réellement la réponse.
+    if not _claude_is_active():
+        from mistralai import Mistral  # noqa: F401
 
     # Récupérer les données psycho : payload frontend > cache > DB
     uid_chat = (current_user() or {}).get('user_id')
@@ -4004,6 +4018,14 @@ RÈGLES ABSOLUES :
     messages.append({"role": "user", "content": wrap_untrusted_content(message)})
 
     try:
+        if _claude_is_active():
+            # Chat : Haiku par défaut (STRATEGY_CHAT_TIER=deep pour Sonnet).
+            reply = _llm_client.complete(
+                '', messages=messages, tier=_chat_tier('STRATEGY_CHAT_TIER'),
+                max_tokens=1200, timeout_ms=90_000, retry=_llm_client.RETRY_QUICK,
+                label='strategy_chat', throttled=False,
+            ).text
+            return jsonify({'reply': reply.strip()})
         client = _get_mistral_client(timeout_ms=90_000)
         response = _budgeted_mistral_complete(
             client,
@@ -4182,11 +4204,72 @@ def _call_mistral_orchestrator_fallback(messages, max_output_tokens, use_web,
     }
 
 
+def _call_claude_orchestrator(messages, max_output_tokens, reasoning_effort,
+                              use_web, return_metadata):
+    """Orchestrateur sur Claude, par la couche commune (crédits, plafond, réessais).
+
+    Haiku par défaut, pour la fluidité et le coût ; ORCHESTRATOR_TIER=deep
+    passe l'Orchestrateur sur Sonnet.
+    """
+    claude_messages = [
+        {'role': str(item.get('role') or 'user'), 'content': item.get('content')}
+        for item in messages if isinstance(item, dict) and item.get('content')
+    ]
+    if use_web:
+        # Pas de recherche web hébergée ici : on interdit de présenter une
+        # donnée récente comme vérifiée (même règle que le repli Mistral).
+        claude_messages.insert(0, {
+            'role': 'system',
+            'content': (
+                "La recherche web n'est pas disponible pour cette réponse. "
+                "N'affirmez pas qu'une information récente est vérifiée ; "
+                "distinguez clairement le raisonnement général de ce qui "
+                "doit être confirmé par une source actuelle."
+            ),
+        })
+    tier = _chat_tier('ORCHESTRATOR_TIER')
+    response = _llm_client.complete(
+        '', messages=claude_messages, tier=tier, max_tokens=int(max_output_tokens),
+        timeout_ms=90_000, retry=_llm_client.RETRY_QUICK,
+        label='orchestrator_claude', throttled=False,
+    )
+    reply = (response.text or '').strip()
+    if not reply:
+        raise RuntimeError('Réponse Claude vide')
+    if not return_metadata:
+        return reply
+    input_tokens = int(response.prompt_tokens or 0)
+    output_tokens = int(response.completion_tokens or 0)
+    return {
+        'reply': reply,
+        'response_id': None,
+        'usage': {
+            'input_tokens': input_tokens,
+            'output_tokens': output_tokens,
+            'total_tokens': input_tokens + output_tokens,
+        },
+        'provider': 'anthropic',
+    }
+
+
 def _call_openai_orchestrator(messages, max_output_tokens, reasoning_effort,
                               user_id=None, use_web=False, return_metadata=False):
-    """Appel OpenAI Responses API de l'Orchestrateur, avec repli Mistral."""
+    """Appel OpenAI Responses API de l'Orchestrateur, avec repli Mistral.
+
+    Avec LLM_PROVIDER=anthropic, l'Orchestrateur passe entièrement sur Claude :
+    un seul fournisseur, une seule facture.
+    """
     import hashlib
     import requests
+
+    if _claude_is_active():
+        return _call_claude_orchestrator(
+            messages=messages,
+            max_output_tokens=max_output_tokens,
+            reasoning_effort=reasoning_effort,
+            use_web=use_web,
+            return_metadata=return_metadata,
+        )
 
     api_key = os.environ.get('OPENAI_API_KEY', '').strip()
     if api_key and validation_budget_enabled():

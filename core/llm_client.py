@@ -163,8 +163,17 @@ RETRY_NONE = RetryPolicy(max_attempts=1)
 # alors que la même rafale sérialisée à 2 passe intégralement (0 échec sur 22
 # appels, y compris 2 analyses lancées en même temps). Le vrai plafond du
 # compte est donc un plafond de CONCURRENCE, pas seulement de modèle.
-_MAX_CONCURRENCY = int(os.environ.get("MISTRAL_MAX_CONCURRENCY", "2"))
-_MIN_INTERVAL = float(os.environ.get("MISTRAL_MIN_INTERVAL", "1.0"))
+# Décembre 2026 : LLM_MAX_CONCURRENCY / LLM_MIN_INTERVAL priment sur les anciens
+# noms MISTRAL_*. Avec Claude (LLM_PROVIDER=anthropic), les limites du compte
+# sont bien plus larges : 6 appels simultanés et 0,2 s d'espacement par défaut,
+# pour qu'une analyse de 12 appels ne fasse pas la queue inutilement.
+_IS_ANTHROPIC = os.environ.get("LLM_PROVIDER", "mistral").strip().lower() in ("anthropic", "claude")
+_MAX_CONCURRENCY = int(os.environ.get("LLM_MAX_CONCURRENCY")
+                       or os.environ.get("MISTRAL_MAX_CONCURRENCY")
+                       or ("6" if _IS_ANTHROPIC else "2"))
+_MIN_INTERVAL = float(os.environ.get("LLM_MIN_INTERVAL")
+                      or os.environ.get("MISTRAL_MIN_INTERVAL")
+                      or ("0.2" if _IS_ANTHROPIC else "1.0"))
 _semaphore = threading.Semaphore(_MAX_CONCURRENCY)
 _rate_lock = threading.Lock()
 _last_launch = [0.0]
@@ -187,7 +196,8 @@ def _apprendre_limite_debit(exc) -> float:
     Renvoie l'intervalle appris (0 si l'en-tête est absent : on garde le comportement actuel)."""
     headers = getattr(getattr(exc, "raw_response", None), "headers", None) or getattr(exc, "headers", None) or {}
     try:
-        limite = int(headers.get("x-ratelimit-limit-req-minute", 0))
+        limite = int(headers.get("x-ratelimit-limit-req-minute", 0)
+                     or headers.get("anthropic-ratelimit-requests-limit", 0))
     except (TypeError, ValueError, AttributeError):
         return 0.0
     if limite < 1:
@@ -221,9 +231,20 @@ class ProviderHTTPError(RuntimeError):
     variantes : elle lit toujours ``status_code``.
     """
 
-    def __init__(self, status_code: Optional[int], message: str):
+    def __init__(self, status_code: Optional[int], message: str, headers: Optional[dict] = None):
         super().__init__(message)
         self.status_code = status_code
+        self.headers = dict(headers or {})
+
+
+def _retry_after_seconds(exc) -> float:
+    """Délai demandé par le fournisseur (en-tête Retry-After), plafonné à 60 s."""
+    headers = getattr(exc, "headers", None) or {}
+    try:
+        value = float(headers.get("retry-after") or headers.get("Retry-After") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
+    return max(0.0, min(value, 60.0))
 
 
 class LLMProvider(ABC):
@@ -397,6 +418,169 @@ class OpenAIProvider(LLMProvider):
         )
 
 
+_JSON_ONLY_INSTRUCTION = (
+    "Réponds uniquement avec un objet JSON valide : aucun texte avant ou après, "
+    "aucun bloc de code Markdown."
+)
+
+
+def _strip_code_fence(text: str) -> str:
+    """Claude n'a pas de mode JSON natif : on retire un éventuel bloc ```json."""
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        first_newline = stripped.find("\n")
+        if first_newline != -1:
+            stripped = stripped[first_newline + 1:]
+        if stripped.rstrip().endswith("```"):
+            stripped = stripped.rstrip()[:-3]
+    return stripped.strip()
+
+
+def _anthropic_messages(messages) -> tuple:
+    """Convertit un historique de type OpenAI vers l'API Messages de Claude.
+
+    Les rôles system/developer deviennent la consigne système ; les tours
+    user/assistant consécutifs du même rôle sont fusionnés, et l'échange
+    commence toujours par l'utilisateur, comme l'API l'exige.
+    """
+    system_parts, turns = [], []
+    for item in messages or []:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "user").lower()
+        content = item.get("content")
+        if isinstance(content, list):
+            content = "\n".join(
+                str(part.get("text") or "") for part in content
+                if isinstance(part, dict) and part.get("text")
+            )
+        content = str(content or "").strip()
+        if not content:
+            continue
+        if role in ("system", "developer"):
+            system_parts.append(content)
+            continue
+        role = "assistant" if role == "assistant" else "user"
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"] += "\n\n" + content
+        else:
+            turns.append({"role": role, "content": content})
+    while turns and turns[0]["role"] != "user":
+        turns.pop(0)
+    if not turns:
+        raise ValueError("conversation vide : aucun message utilisateur à envoyer")
+    return "\n\n".join(system_parts), turns
+
+
+class AnthropicProvider(LLMProvider):
+    """Implémentation Claude via l'API Messages, en HTTP direct.
+
+    Pas de SDK : un SDK réessaie en silence, et chaque requête physique doit
+    être précédée d'une réservation dans le registre de crédits. Seule la
+    boucle de ``complete()`` peut relancer un appel facturé.
+
+    Paliers (décembre 2026) : Haiku pour le rapide (chat, extraction, petits
+    blocs), Sonnet pour le profond (lectures principales, stratégie,
+    rédaction). Modèles surchargeables par ANTHROPIC_MODEL_FAST/DEEP.
+    """
+
+    name = "anthropic"
+    API_URL = "https://api.anthropic.com/v1/messages"
+    API_VERSION = "2023-06-01"
+
+    @staticmethod
+    def models() -> dict:
+        return {
+            "fast": os.environ.get("ANTHROPIC_MODEL_FAST") or "claude-haiku-5-5",
+            "deep": os.environ.get("ANTHROPIC_MODEL_DEEP") or "claude-sonnet-5-5",
+        }
+
+    def billing_model(self, requested_model: str) -> str:
+        models = self.models()
+        return models.get(_tier_of_model(requested_model), models["deep"])
+
+    def complete(self, prompt: str, *, model: str, max_tokens: int,
+                 temperature: Optional[float] = None,
+                 timeout_ms: int = 300_000,
+                 system: Optional[str] = None,
+                 json_mode: bool = False) -> LLMResponse:
+        return self.complete_messages(
+            [{"role": "user", "content": prompt}], model=model, max_tokens=max_tokens,
+            temperature=temperature, timeout_ms=timeout_ms, system=system, json_mode=json_mode,
+        )
+
+    def complete_messages(self, messages, *, model: str, max_tokens: int,
+                          temperature: Optional[float] = None,
+                          timeout_ms: int = 300_000,
+                          system: Optional[str] = None,
+                          json_mode: bool = False) -> LLMResponse:
+        import requests
+
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            raise RuntimeError(
+                "ANTHROPIC_API_KEY manquante — configurez-la dans les variables d'environnement."
+            )
+        target = self.billing_model(model)
+        history_system, turns = _anthropic_messages(messages)
+        system_text = "\n\n".join(part for part in (system or "", history_system) if part.strip())
+        if json_mode:
+            system_text = (system_text + "\n\n" + _JSON_ONLY_INSTRUCTION).strip()
+
+        payload = {"model": target, "max_tokens": int(max_tokens), "messages": turns}
+        if system_text:
+            block = {"type": "text", "text": system_text}
+            # Cache de prompt optionnel : rentable quand la même consigne longue
+            # repart plusieurs fois en 5 minutes (pipeline Psychologue).
+            if os.environ.get("ANTHROPIC_PROMPT_CACHE", "false").strip().lower() in ("1", "true", "yes", "on"):
+                block["cache_control"] = {"type": "ephemeral"}
+            payload["system"] = [block]
+        if temperature is not None:
+            payload["temperature"] = max(0.0, min(1.0, float(temperature)))
+
+        try:
+            response = requests.post(
+                self.API_URL,
+                headers={
+                    "x-api-key": key,
+                    "anthropic-version": self.API_VERSION,
+                    "content-type": "application/json",
+                },
+                json=payload,
+                timeout=timeout_ms / 1000,
+            )
+        except requests.RequestException as err:
+            raise ProviderHTTPError(None, f"Claude injoignable : {err}") from err
+
+        if response.status_code >= 400:
+            raise ProviderHTTPError(
+                response.status_code,
+                f"Claude a répondu {response.status_code} : {response.text[:200]}",
+                headers=dict(response.headers or {}),
+            )
+
+        data = response.json()
+        text = "".join(
+            str(block.get("text") or "") for block in data.get("content") or []
+            if isinstance(block, dict) and block.get("type") == "text"
+        ).strip()
+        if json_mode:
+            text = _strip_code_fence(text)
+        usage = data.get("usage") or {}
+        # Le cache compte comme de l'entrée : on remonte le total pour que le
+        # garde de coût ne sous-estime jamais une requête.
+        prompt_tokens = sum(int(usage.get(k) or 0) for k in (
+            "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        stop = data.get("stop_reason")
+        return LLMResponse(
+            text=text,
+            model=str(data.get("model") or target),
+            prompt_tokens=prompt_tokens if usage else None,
+            completion_tokens=usage.get("output_tokens"),
+            finish_reason="length" if stop == "max_tokens" else stop,
+        )
+
+
 def _tier_of_model(model: str) -> str:
     """Retrouve le palier logique à partir d'un identifiant de modèle."""
     for tier, name in MODEL_TIERS.items():
@@ -408,6 +592,8 @@ def _tier_of_model(model: str) -> str:
 PROVIDERS = {
     "mistral": MistralProvider,
     "openai": OpenAIProvider,
+    "anthropic": AnthropicProvider,
+    "claude": AnthropicProvider,
 }
 
 
@@ -465,14 +651,21 @@ def complete(prompt: str, *, tier: str = "deep", max_tokens: int = 5000,
              temperature: Optional[float] = None, timeout_ms: int = 300_000,
              retry: RetryPolicy = RETRY_SIMPLE, label: str = "",
              throttled: bool = True, provider: Optional[LLMProvider] = None,
-             system: Optional[str] = None, json_mode: bool = False) -> LLMResponse:
+             system: Optional[str] = None, json_mode: bool = False,
+             messages: Optional[list] = None) -> LLMResponse:
     """Appelle un LLM avec réessais, garde-fous de débit et journalisation.
 
     ``throttled=False`` désactive l'espacement/plafond de concurrence pour un
     appel isolé et synchrone (ex. Stratège), où la file d'attente n'apporterait
     que de la latence sans protéger de quoi que ce soit.
+
+    ``messages`` (liste de tours role/content) remplace ``prompt`` pour une
+    conversation multi-tours ; seul un fournisseur qui expose
+    ``complete_messages`` l'accepte (Claude aujourd'hui).
     """
     engine = provider or _default_provider
+    if messages is not None and not callable(getattr(engine, "complete_messages", None)):
+        raise ValueError(f"le fournisseur {engine.name!r} ne gère pas les conversations multi-tours")
     model = model_for_tier(tier)
     billing_model_resolver = getattr(engine, "billing_model", None)
     billing_model = (
@@ -483,7 +676,11 @@ def complete(prompt: str, *, tier: str = "deep", max_tokens: int = 5000,
     budget_guard = MistralBudgetGuard.from_env()
     if budget_guard:
         budget_guard.require_mistral_provider(engine.name)
-    budget_input = (system or "") + "\n" + prompt
+    if messages is not None:
+        import json as _json
+        budget_input = (system or "") + "\n" + _json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+    else:
+        budget_input = (system or "") + "\n" + prompt
     rallonge = False
 
     for attempt in range(retry.max_attempts):
@@ -519,11 +716,18 @@ def complete(prompt: str, *, tier: str = "deep", max_tokens: int = 5000,
                 # réparation JSON tolérante reste alors le filet de sécurité).
                 extra = {"json_mode": True} if json_mode and _accepts_json_mode(engine) else {}
                 try:
-                    response = engine.complete(
-                        prompt, model=model, max_tokens=max_tokens,
-                        temperature=temperature, timeout_ms=timeout_ms,
-                        system=system, **extra,
-                    )
+                    if messages is not None:
+                        response = engine.complete_messages(
+                            messages, model=model, max_tokens=max_tokens,
+                            temperature=temperature, timeout_ms=timeout_ms,
+                            system=system, **extra,
+                        )
+                    else:
+                        response = engine.complete(
+                            prompt, model=model, max_tokens=max_tokens,
+                            temperature=temperature, timeout_ms=timeout_ms,
+                            system=system, **extra,
+                        )
                 except BaseException as exc:
                     settle_provider_failure(financial_attempt)
                     if budget_guard and reservation:
@@ -592,7 +796,7 @@ def complete(prompt: str, *, tier: str = "deep", max_tokens: int = 5000,
             if status == 429:
                 _apprendre_limite_debit(exc)
             if status in retry.retry_on_status and not is_last:
-                delay = retry.delay_for(attempt)
+                delay = max(retry.delay_for(attempt), _retry_after_seconds(exc))
                 print(f"[LLM_RETRY] label={label or '?'} status={status} "
                       f"tentative={attempt + 1}/{retry.max_attempts} → nouvel essai dans {delay:.1f}s")
                 time.sleep(delay)

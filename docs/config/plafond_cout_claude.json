@@ -1,0 +1,35 @@
+{
+  "_lisez_moi": "Valeurs de départ du 18/12/2026 pour LLM_PROVIDER=anthropic. Copier chaque objet, en une ligne, dans la variable d'environnement du même nom. Tarifs Claude vérifiés le 18/12/2026 ; tarifs ElevenLabs, RapidAPI et YouTube À VÉRIFIER sur les factures. Un crédit vaut environ 0,003 € de coût fournisseur.",
+  "GABRIEL_PROVIDER_PRICING_JSON": {
+    "anthropic": {
+      "claude-haiku-5-5": {"input_usd_per_million": "0.10", "output_usd_per_million": "0.50"},
+      "claude-sonnet-5-5": {"input_usd_per_million": "2.00", "output_usd_per_million": "10.00"}
+    },
+    "elevenlabs": {
+      "scribe_v1": {"max_attempt_usd": "0.10"},
+      "eleven_multilingual_v2": {"max_attempt_usd": "0.10"}
+    },
+    "youtube": {
+      "youtube_data_api": {"max_attempt_usd": "0.001"}
+    },
+    "rapidapi": {
+      "instagram_comments": {"max_attempt_usd": "0.01"},
+      "tiktok_detail": {"max_attempt_usd": "0.01"},
+      "tiktok_comments": {"max_attempt_usd": "0.01"}
+    }
+  },
+  "GABRIEL_AI_OPERATION_BUDGETS_JSON": {
+    "psychologue":         {"credits": 90,  "provider_budget_usd": "2.50", "pricing_version": "claude-2026-12-18"},
+    "psychologue_preview": {"credits": 5,   "provider_budget_usd": "0.20", "pricing_version": "claude-2026-12-18"},
+    "psychologue_cross":   {"credits": 360, "provider_budget_usd": "8.00", "pricing_version": "claude-2026-12-18"},
+    "stratege":            {"credits": 90,  "provider_budget_usd": "1.00", "pricing_version": "claude-2026-12-18"},
+    "createur":            {"credits": 60,  "provider_budget_usd": "1.50", "pricing_version": "claude-2026-12-18"},
+    "createur_refine":     {"credits": 40,  "provider_budget_usd": "0.60", "pricing_version": "claude-2026-12-18"},
+    "context_chat":        {"credits": 1,   "provider_budget_usd": "0.10", "pricing_version": "claude-2026-12-18"},
+    "voice_stt":           {"credits": 35,  "provider_budget_usd": "0.20", "pricing_version": "claude-2026-12-18"},
+    "voice_tts":           {"credits": 35,  "provider_budget_usd": "0.20", "pricing_version": "claude-2026-12-18"},
+    "strategy_session":    {"credits": 1,   "provider_budget_usd": "0.01", "pricing_version": "claude-2026-12-18"},
+    "strategy_chat":       {"credits": 2,   "provider_budget_usd": "0.15", "pricing_version": "claude-2026-12-18"},
+    "orchestrator":        {"credits": 2,   "provider_budget_usd": "0.30", "pricing_version": "claude-2026-12-18"}
+  }
+}
