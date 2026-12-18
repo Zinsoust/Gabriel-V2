@@ -70,6 +70,8 @@ def test_la_session_de_paiement_transmet_l_utilisateur_a_l_abonnement(faux_strip
     assert session['mode'] == 'subscription' and session['line_items'] == [{'price': 'price_standard', 'quantity': 1}]
     # sans subscription_data.metadata, le webhook ne retrouve jamais l'utilisateur
     assert session['subscription_data'] == {'metadata': {'user_id': 'user-42', 'plan_slug': 'standard'}}
+    # le prix fondateur passe par un code promo privé saisi sur la page Stripe
+    assert session['allow_promotion_codes'] is True
 
 
 def _webhook(client, evenement, signature='signature-valide'):

@@ -5164,6 +5164,8 @@ def stripe_checkout():
             # (événements customer.subscription.*) ne retrouvait jamais l'utilisateur et le plan n'était jamais
             # mis à jour après un paiement (constaté en relisant le code le 13/11/2026).
             subscription_data   = {'metadata': {'user_id': uid, 'plan_slug': plan}},
+            # Champ « code promo » sur la page Stripe : prix fondateur envoyé en privé aux premiers clients.
+            allow_promotion_codes = True,
             # Un double clic dans les dix minutes renvoie la même session au lieu d'en créer une seconde.
             idempotency_key     = f"gabriel-checkout-{uid}-{plan}-{int(time.time() // 600)}",
         )
