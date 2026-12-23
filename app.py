@@ -226,6 +226,10 @@ if _is_production and os.environ.get('AUTH_ENABLED', 'false').lower() != 'true':
 
 init_auth(app)
 app.register_blueprint(auth_bp)
+
+# Référencement : plan du site, robots.txt, balises canoniques, noindex hors registre.
+import seo as _seo
+_seo.init_app(app)
 if _PROSPECT_ENABLED:
     app.register_blueprint(prospect_bp)
 

@@ -1,0 +1,17 @@
+{# Balises SEO de la page courante, lues dans le registre seo.pages. #}
+{% set _seo = seo_head() if seo_head is defined else {'indexable': False} %}
+{% if _seo.indexable %}
+  <link rel="canonical" href="{{ _seo.canonical }}">
+  <meta name="robots" content="index, follow">
+  <meta property="og:url" content="{{ _seo.canonical }}">
+  <meta property="og:site_name" content="Gabriel">
+  <meta property="og:locale" content="fr_FR">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ _seo.title }}">
+  <meta name="twitter:description" content="{{ _seo.description }}">
+  {% for langue, url in _seo.alternates.items() %}
+  <link rel="alternate" hreflang="{{ langue }}" href="{{ url }}">
+  {% endfor %}
+{% else %}
+  <meta name="robots" content="noindex, nofollow">
+{% endif %}

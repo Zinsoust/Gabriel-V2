@@ -21,6 +21,7 @@
     import { installGabrielIdempotency } from "{{ static_v('js/gabriel-idempotency.js') }}";
     installGabrielIdempotency(window);
   </script>
+  {% include '_seo_head.html' %}
   {% block head %}{% endblock %}
   <link rel="stylesheet" href="{{ static_v('css/gabriel-light.css') }}">
   <link rel="stylesheet" href="{{ static_v('css/gabriel-ux.css') }}">
