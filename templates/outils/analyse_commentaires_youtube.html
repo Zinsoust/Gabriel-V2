@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Analyse gratuite des commentaires YouTube · Gabriel{% endblock %}
+{% block page_name %}Analyse gratuite YouTube{% endblock %}
+
+{% block head %}
+<meta name="description" content="Collez le lien d'une vidéo YouTube : Gabriel lit les commentaires et vous montre les émotions, les attentes et les objections de votre audience. Gratuit, en français.">
+<style>
+.og-wrap { max-width: 760px; margin: 0 auto; padding: 8px 20px 56px; }
+.og-hero { text-align: center; padding: 16px 0 24px; }
+.og-hero h1 { font-size: 26px; font-weight: 600; color: var(--text-primary); margin: 0 0 10px; letter-spacing: -.03em; }
+.og-hero p { font-size: 14px; color: var(--text-muted); line-height: 1.7; max-width: 560px; margin: 0 auto; }
+.og-form { display: grid; gap: 10px; border: 1px solid var(--border-medium); border-radius: 14px; padding: 18px; }
+.og-form label { font-size: 12px; color: var(--text-muted); }
+.og-form input[type=url], .og-form input[type=email] { width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border-medium); background: transparent; color: var(--text-primary); font-size: 14px; }
+.og-consent { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.og-note { font-size: 11px; color: var(--text-muted); text-align: center; margin-top: 8px; }
+.og-erreur { color: #b3261e; font-size: 13px; min-height: 18px; }
+.og-res { margin-top: 24px; display: none; }
+.og-res.visible { display: block; }
+.og-card { border: 1px solid var(--border-soft); border-radius: 14px; padding: 16px 18px; margin-bottom: 12px; }
+.og-card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 0 0 10px; font-weight: 600; }
+.og-card p, .og-card li { font-size: 14px; color: var(--text-primary); line-height: 1.6; }
+.og-card ul { margin: 0; padding-left: 18px; }
+.og-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.og-chip { border: 1px solid var(--border-medium); border-radius: 999px; padding: 5px 12px; font-size: 13px; color: var(--text-primary); }
+.og-chip small { color: var(--text-muted); }
+.og-cit { font-style: italic; }
+.og-cta { text-align: center; border: 1px solid var(--border-medium); border-radius: 14px; padding: 20px; margin-top: 16px; }
+.og-cta p { font-size: 14px; color: var(--text-primary); margin: 0 0 12px; line-height: 1.6; }
+.og-faq { margin-top: 36px; }
+.og-faq h2 { font-size: 18px; color: var(--text-primary); }
+.og-faq h3 { font-size: 15px; color: var(--text-primary); margin: 18px 0 6px; }
+.og-faq p { font-size: 14px; color: var(--text-muted); line-height: 1.7; margin: 0; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="og-wrap">
+  <div class="og-hero">
+    <h1>Que pense vraiment votre audience ?</h1>
+    <p>Collez le lien d'une vidéo YouTube. Gabriel lit {{ nb_commentaires }} commentaires et vous montre en une minute les émotions, les attentes et le principal frein de votre audience. Gratuit, en français.</p>
+  </div>
+
+  <form class="og-form" id="og-form" novalidate>
+    <label for="og-url">Lien de la vidéo YouTube</label>
+    <input id="og-url" type="url" placeholder="https://www.youtube.com/watch?v=…" required>
+    <label for="og-email">Votre adresse e-mail</label>
+    <input id="og-email" type="email" placeholder="vous@exemple.fr" required autocomplete="email">
+    <label class="og-consent"><input id="og-consent" type="checkbox"> <span>J'accepte de recevoir des conseils de Gabriel par e-mail. Désinscription en un clic à tout moment.</span></label>
+    <div class="og-erreur" id="og-erreur" role="alert"></div>
+    <button class="btn btn-primary" id="og-btn" type="submit" style="justify-content:center;">Analyser les commentaires</button>
+    <div class="og-note">Une analyse gratuite par jour. Votre adresse sert à limiter l'usage ; elle n'est gardée que si vous cochez la case.</div>
+  </form>
+
+  <div class="og-res" id="og-res" aria-live="polite">
+    <div class="og-card"><h2>En bref</h2><p id="og-synthese"></p><p class="og-note" id="og-source" style="text-align:left"></p></div>
+    <div class="og-card"><h2>Émotions dominantes</h2><div class="og-chips" id="og-emotions"></div></div>
+    <div class="og-card"><h2>Ce que l'audience attend</h2><ul id="og-attentes"></ul></div>
+    <div class="og-card" id="og-objection-card"><h2>Le principal frein</h2><p id="og-objection"></p></div>
+    <div class="og-card" id="og-citations-card"><h2>Ils le disent avec leurs mots</h2><ul id="og-citations"></ul></div>
+    <div class="og-cta">
+      <p>Ceci est un aperçu. L'analyse complète lit jusqu'à 300 commentaires, dessine vos personas, puis Gabriel construit votre stratégie et rédige les contenus qui y répondent.</p>
+      <a class="btn btn-primary" href="/tarifs">Découvrir l'analyse complète</a>
+    </div>
+  </div>
+
+  <section class="og-faq">
+    <h2>Questions fréquentes</h2>
+    <h3>Comment fonctionne l'analyse des commentaires YouTube ?</h3>
+    <p>Gabriel récupère les commentaires publics de la vidéo par l'accès officiel de YouTube, puis une IA les lit pour faire ressortir les émotions, les attentes et les objections qui reviennent. Les citations affichées sont recopiées des vrais commentaires.</p>
+    <h3>Est-ce vraiment gratuit ?</h3>
+    <p>Oui : une analyse de {{ nb_commentaires }} commentaires par jour, sans carte bancaire. L'analyse complète, la stratégie et la création de contenu sont dans les offres Gabriel.</p>
+    <h3>À quoi sert l'analyse des commentaires ?</h3>
+    <p>Les commentaires disent ce que votre audience ressent, ce qu'elle attend et ce qui la retient. C'est une étude de marché gratuite que peu de créateurs lisent vraiment : elle aide à choisir vos prochains sujets, votre offre et vos messages.</p>
+    <h3>Puis-je analyser la vidéo d'un concurrent ?</h3>
+    <p>Oui, l'outil lit les commentaires publics de n'importe quelle vidéo YouTube. Pour comparer plusieurs vidéos entre elles, Gabriel propose la Cross Analyse dans ses offres.</p>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var form = document.getElementById('og-form'), btn = document.getElementById('og-btn');
+  var erreur = document.getElementById('og-erreur'), res = document.getElementById('og-res');
+  function texte(id, valeur) { document.getElementById(id).textContent = valeur || ''; }
+  function liste(id, valeurs, citation) {
+    var ul = document.getElementById(id); ul.innerHTML = '';
+    (valeurs || []).forEach(function (v) { var li = document.createElement('li'); li.textContent = citation ? '« ' + v + ' »' : v; if (citation) li.className = 'og-cit'; ul.appendChild(li); });
+  }
+  form.addEventListener('submit', function (e) {
+    e.preventDefault(); erreur.textContent = ''; res.classList.remove('visible');
+    btn.disabled = true; btn.textContent = 'Gabriel lit les commentaires…';
+    fetch(window.location.pathname.replace(/\/$/, '') + '/analyser', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: document.getElementById('og-url').value, email: document.getElementById('og-email').value, consentement: document.getElementById('og-consent').checked })
+    }).then(function (r) { return r.json().catch(function () { return { success: false, error: "L'analyse n'a pas abouti. Réessayez dans un instant." }; }); })
+      .then(function (d) {
+        if (!d.success) { erreur.textContent = d.error || "L'analyse n'a pas abouti."; return; }
+        var r = d.resultat;
+        texte('og-synthese', r.synthese);
+        texte('og-source', r.nb_commentaires_lus + ' commentaires lus' + (r.video && r.video.titre ? ' · ' + r.video.titre : ''));
+        var chips = document.getElementById('og-emotions'); chips.innerHTML = '';
+        (r.emotions || []).forEach(function (em) { var s = document.createElement('span'); s.className = 'og-chip'; s.textContent = em.emotion + ' '; var sm = document.createElement('small'); sm.textContent = em.part || ''; s.appendChild(sm); chips.appendChild(s); });
+        liste('og-attentes', r.attentes);
+        texte('og-objection', r.objection); document.getElementById('og-objection-card').style.display = r.objection ? '' : 'none';
+        liste('og-citations', r.citations, true); document.getElementById('og-citations-card').style.display = (r.citations || []).length ? '' : 'none';
+        res.classList.add('visible'); res.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      })
+      .catch(function () { erreur.textContent = 'Connexion impossible. Vérifiez votre réseau et réessayez.'; })
+      .finally(function () { btn.disabled = false; btn.textContent = 'Analyser les commentaires'; });
+  });
+})();
+</script>
+{% endblock %}

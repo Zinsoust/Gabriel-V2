@@ -230,6 +230,10 @@ app.register_blueprint(auth_bp)
 # Référencement : plan du site, robots.txt, balises canoniques, noindex hors registre.
 import seo as _seo
 _seo.init_app(app)
+
+# Outils gratuits de l'écosystème (ajoutés au registre SEO).
+import outils as _outils
+_outils.init_app(app)
 if _PROSPECT_ENABLED:
     app.register_blueprint(prospect_bp)
 

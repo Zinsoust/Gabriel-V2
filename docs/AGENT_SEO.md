@@ -16,6 +16,7 @@ relire toujours.
 | Brique | Rôle | État |
 |---|---|---|
 | `seo/` (registre) | Source unique des pages publiques : plan du site, robots.txt, canonique, noindex hors registre | **Fait** (branche `feat/seo-fondations`) |
+| Outil gratuit YouTube | `outils/youtube_gratuit.py` : 50 commentaires, 1 analyse par jour et par e-mail, plafond global, page publique au registre SEO | **Fait** (branche `feat/outil-gratuit-youtube`) |
 | Veille | Chaque jour : positions sur les requêtes cibles (Google Search Console), nouveaux concurrents, recherches qui montent | À faire |
 | Planificateur | Choisit le sujet du jour : une intention de recherche par page, pas de doublon avec une page existante (anti-cannibalisation) | À faire |
 | Lecture des résultats Google | Avant chaque contenu, regarde le type des 10 premiers résultats et en déduit le format (article, page outil, comparatif) | À faire, avec un fournisseur de résultats Google autorisé |
@@ -49,3 +50,18 @@ relire toujours.
   `gabriel-mvp-y4x8.onrender.com` serait perdu au changement d'adresse.
 - Déclarer le site dans Google Search Console et Bing Webmaster Tools, puis y soumettre `/sitemap.xml`.
 - Désigner le cofondateur qui relit chaque jour.
+
+## Ajouter un outil gratuit
+
+1. Créer `outils/<nom>.py` avec un Blueprint `bp` et une page `PAGE_SEO` (voir `youtube_gratuit.py`).
+2. L'ajouter à la liste de `outils/__init__.py`.
+3. Réutiliser `outils/stockage.py` pour les limites d'usage et le consentement.
+
+## Mise en ligne de l'outil gratuit YouTube
+
+- Appliquer `supabase/20261224_outils_gratuits.sql` (tables d'usage et de contacts consentants).
+- Avec le plafond de coût activé : créer un compte interne, poser `GABRIEL_OUTIL_GRATUIT_USER_ID`,
+  lui donner des crédits (ils financent l'outil gratuit) et ajouter l'opération `outil_gratuit`
+  au budget des opérations.
+- Les contacts consentants (`gabriel_free_tool_leads`) ne servent qu'à envoyer des conseils :
+  chaque e-mail doit contenir un lien de désinscription.
